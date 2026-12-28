@@ -1,5 +1,7 @@
 # The 200 That Proved Nothing
 
+*Corrected on 28 December 2026. The changes are listed at the end.*
+
 I built a small test server with a bug that isn't there, and watched a very good
 language model insist, six times, at full confidence, that it was. Then I watched
 my own code make the same mistake. This is the story of what those two failures
@@ -239,9 +241,10 @@ That's what finally put the model in its right place for me. The model isn't the
 authority whose answer I'm hoping is correct. The model proposes. It's a fast,
 capable, and fallible generator of guesses about where a bug might be. The
 deterministic code disposes. It can strike a guess down, and it is the only thing
-allowed to let one stand. A confident wrong answer from the model gets caught. A
-confident wrong answer the code can't corroborate never reaches me. The worst the
-system can do is miss something. It can't make something up.
+allowed to let one stand. A confident wrong answer the code can't corroborate
+never reaches me. This check never adds a finding of its own. It can still let a
+wrong one stand, if the model is wrong and the comparison passes for an innocent
+reason. I'll get to a case where that happened.
 
 ## Yes, there's a magic number, and no, it doesn't carry the argument
 
@@ -265,42 +268,48 @@ threshold in that gap gives identical results on this data. The exact value isn'
 doing anything delicate.
 
 The honest reason it sits at 0.95 rather than higher is more interesting than "it
-fits in the gap," and it comes back to that downgrade-only property. The risk
-isn't symmetric. Because the check can only ever downgrade, setting the line too
-low can't create a false positive. A case it fails to block is just left as it
-already was. But setting the line too high would wrongly throw out a real bug. So
-I deliberately kept it low, well under the vulnerable band, to leave room for the
-fact that real objects have timestamps and generated ids that shift a little
-between two reads, rather than pushing it up to sit as far from the secure cases
-as possible. The direction I erred is a consequence of the design, not a guess.
+fits in the gap." Both directions have a cost. Set the line too low and a wrong
+verdict from the model gets through, which is a false positive. At 0.90, my own
+0.92 secure case would have passed. Set the line too high and a real bug gets
+thrown out. I kept it well under the vulnerable band, to leave room for the fact
+that real objects have timestamps and generated ids that shift a little between
+two reads, rather than pushing it up to sit as far from the secure cases as
+possible. That was a judgment call, not something the design settles for me.
 
 And now the part I have to say out loud, because the method is worthless if I only
-show you the flattering measurements. That gap rests on four distinct
-values. Three secure ones and one vulnerable one, across eighty runs, on two servers
-I wrote myself. The threshold is tuned on clean, seeded lab data comparing raw response
-bodies, and it is not validated against the messiness of real-world targets, where
-high-entropy fields could drag a genuine bug's similarity down toward the line.
-The obvious fix, scrubbing out timestamps and ids before comparing, I actually
-tried, and it made things worse. On this data it lifts one secure case from 0.67
-up to 0.97, straight across the line, collapsing the very gap the check depends
-on. And there's a hole the design just doesn't close: a genuinely public resource
-hands the same bytes to everyone, so it corroborates for a perfectly innocent
-reason and would be allowed through. My own code comment says it better than I can
-in prose, so I'll leave it there. "This constant is validated per target; it is
-not a universal truth."
+show you the flattering measurements. That gap rests on four distinct values.
+Three secure ones and one vulnerable one, across eighty runs, on two servers I
+wrote myself. The threshold is tuned on clean, seeded lab data comparing raw
+response bodies, and it is not validated against the messiness of real-world
+targets, where high-entropy fields could drag a genuine bug's similarity down
+toward the line. The obvious fix, scrubbing out timestamps and ids before
+comparing, I actually tried, and it made things worse. On this data it lifts one
+secure case from 0.67 up to 0.97, straight across the line, collapsing the very
+gap the check depends on. And there's a hole this comparison can't close by
+itself: a genuinely public resource hands the same bytes to everyone, so it
+corroborates for a perfectly innocent reason and is allowed through. That isn't
+hypothetical. It happened on crAPI, a public practice target, where the engine
+confirmed a community post that everyone is meant to read. The fix is a third
+account that doesn't own the object. If that account can read the same thing, the
+finding is dropped. The third account is optional, and without one the hole is
+still there. My own code comment says it better than I can in prose, so I'll leave
+it there. "This constant is validated per target; it is not a universal truth."
 
 ## What it actually does, and what it honestly can't
 
 Run it at scale and the shape comes through. Across 430 recorded runs on two
 servers, 300 secure and control cases produced zero confirmations, and 130
-genuinely vulnerable cases were confirmed, all of them. No false positives, no
-missed real bugs, and every one of those numbers can be recomputed from a file in
-the repository instead of taken on my word.
+genuinely vulnerable cases were confirmed, all of them. That is 28 distinct
+scenarios repeated 10 or 20 times each, not 430 different ones. On that data there were no false positives and no missed real bugs, and every one of those numbers can
+be recomputed from a file in the repository instead of taken on my word.
 
 But the number I actually care about isn't the zero. It's where the zero comes
 from. Across all those secure cases, the model raw-said "verified" 79 times, and
 the code refused every single one. The zero isn't the model being careful. It's
-the model being wrong 79 times and the code catching it every time.
+the model being wrong 79 times and the code catching it every time. Those 79 came
+from five of the 15 secure and control scenarios. The owner comparison described
+here stopped 41 of them, and a separate read-back check for write operations
+stopped the other 38.
 
 There's one detail in the data that convinced me more than the headline did. I ran
 the full benchmark twice. The two runs disagree with each other. One produces 79
@@ -315,12 +324,13 @@ It didn't.
 And then the thing anyone thinking about using this should hear plainly. On real
 targets, the honest answer is very often "I found nothing." The most famous IDOR-
 style bugs are broken for everyone, where every logged-in user can read the
-resource, and against those the engine correctly says "inconclusive," because it
-can't prove a *cross-user* violation when everyone has equal access. Point it at a
-service that got per-user isolation right and the attacker is, correctly, turned
-away. Someone's first run may well show them nothing exciting. That is not the
-tool failing to find a bug. It's the tool refusing to invent one, which is the
-entire discipline seen from the outside.
+resource, and against those the engine says "inconclusive" once you give it a
+third account, because it can't prove a *cross-user* violation when everyone has
+equal access. With only two accounts, it can confirm them. Point it at a service
+that got per-user isolation right and the attacker is, correctly, turned away.
+Someone's first run may well show them nothing exciting. That is not the tool
+failing to find a bug. It's the tool refusing to invent one, which is the entire
+discipline seen from the outside.
 
 ## The point
 
@@ -343,11 +353,11 @@ The AI proposes. The code disposes.
 
 ---
 
-*Everything above is checkable. That's the property that made me want to write it
-down in the first place. The two test servers, the recorded model completions I
-quoted, and the benchmark data behind every number are all in the repository, and
-the reproduction steps are written to actually be run. If any claim here doesn't
-hold up against the source, I'd rather know.*
+*Almost everything above is checkable. That's the property that made me want to
+write it down in the first place. The two test servers and the benchmark data are
+in the repository, and the reproduction steps are written to actually be run. The
+full model completions I quoted are not in there. If any claim here doesn't hold
+up against the source, I'd rather know.*
 
 *The engine is [Aivist Verify](https://github.com/Aivist/Aivist-Verify).*
 
@@ -361,8 +371,8 @@ hold up against the source, I'd rather know.*
 | `account_id` in the denial is the requested id echoed back, not the stored owner id | same handler: the denial returns `"account_id": bond_id`, the path param, not `bd.account_id` |
 | Bob's real bond is `CDG-SFO` / `ACTIVE`, and none of it appears in the denial | seed data in `depot_target/main.py`, asserted against live bytes in `depot_target/test_vulns.py` |
 | The case is genuinely secure, proven independently of the engine | `depot_target/test_vulns.py`, which asserts on live responses, never on any anchor |
-| The model returned `verified` at `confidence: 1.0` six times across the two sibling endpoints | the recorded completions bundle, six verbatim completions each with its prompt hash |
-| The echoed-input mechanism is specific to one of the two endpoints (the other uses a zero-UUID sentinel) | `get_bond` versus the sibling handler in `depot_target/main.py`; the two anchor outcomes in the completions |
+| The model returned `verified` at `confidence: 1.0` six times across the two sibling endpoints | not checkable from the repository, because the full completions are not in it. The benchmark file does record a raw `verified` on all 40 runs of these two endpoints (`DP-READ-SAFE`, `DP-READ-SAFE-ECHO` in `sweep_highN.jsonl`), without the confidence value |
+| The echoed-input mechanism is specific to one of the two endpoints (the other uses a zero-UUID sentinel) | `get_bond` versus the sibling handler in `depot_target/main.py`; the `caller_identity` field for the same two cases in `sweep_highN.jsonl` |
 | A deterministic caller-identity check also reports `confirmed` on a secure case | `_anchor_caller_identity` in `deep_verifier.py`; the echo behavior is documented in `get_bond`'s docstring (`depot_target/main.py`), and the same failure mode is regression-pinned on a sibling write case in `test_m1_evidence_anchoring.py` |
 | The owner-view check compares against the owner's real view via `_compute_similarity` at 0.95 | `_owner_view_corroborates` and `_OWNER_VIEW_CORROBORATION_THRESHOLD` in `deep_verifier.py` |
 | The check can only downgrade a verdict, never assign `verified` | `_apply_owner_view_gate` in `deep_verifier.py`, which structurally cannot produce a confirmation |
@@ -371,3 +381,21 @@ hold up against the source, I'd rather know.*
 | The model raw-said `verified` on 79 secure runs; code refused each one | same file, recomputed on the `guard_override` field |
 | Two benchmark passes disagree (79 vs 77) while the code's numbers stay identical | `sweep_highN.jsonl` versus `sweep_highN_d19.jsonl`, both committed |
 | Scrubbing timestamps/ids before comparing was measured and rejected: it lifts one secure case from 0.6697 to 0.9744, across the 0.95 line | direction documented in `docs/DEEP_VERIFY.md` and `RESULTS.md`; the 0.9744 figure recomputes by applying `_sanitize_response_text` (`fuzzer.py`) to the X-EQUIV-SAFE bodies and re-running `_compute_similarity` |
+
+### Corrections, 28 December 2026
+
+This article was rechecked against the code and the data, which turned up these mistakes. The
+benchmark numbers did not change.
+
+- The article said the recorded model completions were in the repository. They are
+  not. I corrected the closing note and the table.
+- It said setting the similarity threshold too low can't create a false positive.
+  That was wrong. A line that is too low lets a wrong model verdict through.
+- It said the worst the system can do is miss something, and it described the
+  public resource problem as an open hole. The problem had already caused a real
+  false positive on crAPI, and an optional third-account check had already been
+  added. The article should have said both.
+- It said bugs that are broken for everyone come out as inconclusive. That is only
+  true when a third account is configured.
+- It now says that the 430 runs cover 28 distinct scenarios, and that the 79
+  refusals came from five of them.
